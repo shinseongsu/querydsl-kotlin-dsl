@@ -13,8 +13,7 @@ dependencies {
     testImplementation(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
-    testImplementation(kotlin("test"))
+    testImplementation("io.kotest:kotest-extensions-spring:6.2.7")
     testImplementation(kotlin("reflect"))
     testRuntimeOnly("com.h2database:h2")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

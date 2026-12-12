@@ -1,5 +1,1 @@
-dependencies {
-    testImplementation(kotlin("test"))
-    testImplementation("org.junit.jupiter:junit-jupiter:5.12.2")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-}
+// No dependencies. Shared by the jakarta (Spring Boot 3+) and javax (Spring Boot 2) modules, so it targets Java 8.

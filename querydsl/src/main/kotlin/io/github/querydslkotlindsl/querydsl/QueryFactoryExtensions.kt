@@ -10,10 +10,10 @@ import com.querydsl.core.types.dsl.Expressions
 import com.querydsl.core.types.dsl.PathBuilder
 import com.querydsl.jpa.impl.JPAQuery
 import com.querydsl.jpa.impl.JPAQueryFactory
+import io.github.querydslkotlindsl.Direction
 import io.github.querydslkotlindsl.PropertyPath
 import io.github.querydslkotlindsl.Selection
 import io.github.querydslkotlindsl.SortOrder
-import io.github.querydslkotlindsl.Direction
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageImpl
 import org.springframework.data.domain.Pageable
@@ -24,21 +24,28 @@ import java.lang.reflect.Modifier
  * any further QueryDSL calls work as usual.
  */
 inline fun <reified T : Any> JPAQueryFactory.selectFrom(block: QueryScope<T>.() -> Unit): JPAQuery<T> =
-    selectFrom(T::class.java, QueryScope<T>().apply(block))
+    selectFrom(T::class.java, QueryScope(T::class.java).apply(block))
 
 /**
  * Projection query: `select<Book, BookRow> { select(col(Book::title), ...) }`.
  * One column -> R is that column's type. Several -> R's constructor with that many parameters (e.g. a data class).
  */
 inline fun <reified T : Any, reified R : Any> JPAQueryFactory.select(block: QueryScope<T>.() -> Unit): JPAQuery<R> =
-    select(T::class.java, R::class.java, QueryScope<T>().apply(block))
+    select(T::class.java, R::class.java, QueryScope(T::class.java).apply(block))
 
 /**
  * Entity page: content query + count query. The count query has the same joins and conditions, but no fetch join
  * and no sort. The sort in [pageable] wins; if it has none, `orderBy(...)` from the block is used.
  */
 inline fun <reified T : Any> JPAQueryFactory.selectPage(pageable: Pageable, block: QueryScope<T>.() -> Unit): Page<T> =
-    selectPage(T::class.java, pageable, QueryScope<T>().apply(block))
+    selectPage(T::class.java, null, pageable, QueryScope(T::class.java).apply(block))
+
+/** Projection page: `selectPage<Book, BookRow>(pageable) { select(...) }`. Counts rows of the root entity. */
+@JvmName("selectPageAs")
+inline fun <reified T : Any, reified R : Any> JPAQueryFactory.selectPage(
+    pageable: Pageable,
+    block: QueryScope<T>.() -> Unit,
+): Page<R> = selectPage(T::class.java, R::class.java, pageable, QueryScope(T::class.java).apply(block))
 
 @PublishedApi
 internal fun <T : Any> JPAQueryFactory.selectFrom(type: Class<T>, scope: QueryScope<T>): JPAQuery<T> {
@@ -53,12 +60,33 @@ internal fun <T : Any, R : Any> JPAQueryFactory.select(type: Class<T>, resultTyp
 }
 
 @PublishedApi
-internal fun <T : Any> JPAQueryFactory.selectPage(type: Class<T>, pageable: Pageable, scope: QueryScope<T>): Page<T> {
-    require(scope.selections.isEmpty() && scope.groupBys.isEmpty()) { "selectPage supports entity queries without group by" }
+internal fun <T : Any, R> JPAQueryFactory.selectPage(type: Class<T>, resultType: Class<*>?, pageable: Pageable, scope: QueryScope<T>): Page<R> {
+    if (resultType == null) {
+        require(scope.selections.isEmpty()) { "selectPage<${type.simpleName}> returns the entity; use selectPage<${type.simpleName}, R> for select(...)" }
+    } else {
+        require(scope.selections.isNotEmpty()) { "selectPage<${type.simpleName}, ${resultType.simpleName}> needs select(...) in the block" }
+    }
+    require(scope.groupBys.isEmpty()) { "selectPage does not support group by" }
     require(scope.offset == null && scope.limit == null) { "selectPage takes offset/limit from the Pageable" }
     val assembler = QueryAssembler(this, type, scope)
-    val content = assembler.query<T>(null, pageable).fetch()
+    val content = assembler.query<R>(resultType, pageable).fetch()
     return PageImpl(content, pageable, assembler.count())
+}
+
+internal object JpqlNames {
+    private val KEYWORDS = setOf(
+        "all", "and", "any", "as", "asc", "avg", "between", "by", "case", "count", "delete", "desc", "distinct",
+        "else", "empty", "end", "entry", "escape", "exists", "false", "fetch", "from", "group", "having", "in",
+        "index", "inner", "is", "join", "key", "left", "like", "max", "member", "min", "new", "not", "null",
+        "object", "of", "on", "or", "order", "outer", "select", "set", "size", "some", "sum", "then", "true",
+        "type", "update", "value", "when", "where", "with",
+    )
+
+    /** `Book` -> `book` (same as a Q class's default variable). JPQL keywords get a suffix: `Order` -> `order1`. */
+    fun variable(name: String): String {
+        val variable = name.replaceFirstChar { it.lowercaseChar() }
+        return if (variable.lowercase() in KEYWORDS) "${variable}1" else variable
+    }
 }
 
 internal class QueryAssembler<T : Any>(
@@ -66,9 +94,10 @@ internal class QueryAssembler<T : Any>(
     type: Class<T>,
     private val scope: QueryScope<T>,
 ) {
-    private val root = PathBuilder(type, variableName(type.simpleName))
-    private val aliases = linkedMapOf<List<String>, PathBuilder<*>>()
-    private val builder = QuerydslPredicateBuilder(root, aliases)
+    private val root = PathBuilder(type, scope.rootAlias)
+    private val associationAliases = linkedMapOf<PropertyPath<*, *>, PathBuilder<*>>()
+    private val entityAliases = linkedMapOf<String, PathBuilder<*>>()
+    private val builder = QuerydslPredicateBuilder(root, associationAliases, entityAliases)
     private val spec = scope.build()
 
     @Suppress("UNCHECKED_CAST")
@@ -102,19 +131,36 @@ internal class QueryAssembler<T : Any>(
 
     @Suppress("UNCHECKED_CAST")
     private fun base(fetchJoins: Boolean): JPAQuery<*> {
-        aliases.clear()
+        associationAliases.clear()
+        entityAliases.clear()
         val query: JPAQuery<*> = factory.query().from(root)
         for (join in scope.joins) {
-            val names = join.path.names
-            val parent = if (names.size == 1) root else builder.path(PropertyPath<T, Any?>(names.dropLast(1)))
-            val target = parent.get(names.last(), join.entityType) as PathBuilder<Any>
-            val alias = PathBuilder(join.entityType as Class<Any>, variableName(names.joinToString("_")))
-            when (join.joinType) {
-                JoinType.INNER -> query.innerJoin(target, alias)
-                JoinType.LEFT -> query.leftJoin(target, alias)
+            val alias = PathBuilder(join.entityType as Class<Any>, join.alias)
+            when (join) {
+                is AssociationJoin -> {
+                    val names = join.path.names
+                    val parent: PathBuilder<*> = if (names.size == 1) {
+                        join.path.alias?.let { entityAliases.getValue(it) } ?: root
+                    } else {
+                        builder.path(PropertyPath<T, Any?>(names.dropLast(1), join.path.alias))
+                    }
+                    val target = parent.get(names.last(), join.entityType) as PathBuilder<Any>
+                    when (join.joinType) {
+                        JoinType.INNER -> query.innerJoin(target, alias)
+                        JoinType.LEFT -> query.leftJoin(target, alias)
+                    }
+                    if (join.fetch && fetchJoins) query.fetchJoin()
+                    associationAliases[join.path] = alias
+                }
+                is EntityJoin -> {
+                    when (join.joinType) {
+                        JoinType.INNER -> query.innerJoin(alias)
+                        JoinType.LEFT -> query.leftJoin(alias)
+                    }
+                    entityAliases[join.alias] = alias
+                    query.on(Expressions.booleanOperation(Ops.EQ, builder.path(join.target), builder.path(join.source)))
+                }
             }
-            if (join.fetch && fetchJoins) query.fetchJoin()
-            aliases[names] = alias
         }
         spec.condition?.let { query.where(builder.build(it)) }
         return query
@@ -153,20 +199,5 @@ internal class QueryAssembler<T : Any>(
             "${type.simpleName} needs exactly one public constructor with $arity parameters for this select (found ${candidates.size})"
         }
         return candidates.single().parameterTypes
-    }
-
-    private companion object {
-        val JPQL_KEYWORDS = setOf(
-            "all", "and", "any", "as", "asc", "avg", "between", "by", "case", "count", "delete", "desc", "distinct",
-            "else", "empty", "end", "entry", "escape", "exists", "false", "fetch", "from", "group", "having", "in",
-            "index", "inner", "is", "join", "key", "left", "like", "max", "member", "min", "new", "not", "null",
-            "object", "of", "on", "or", "order", "outer", "select", "set", "size", "some", "sum", "then", "true",
-            "type", "update", "value", "when", "where", "with",
-        )
-
-        fun variableName(name: String): String {
-            val variable = name.replaceFirstChar { it.lowercaseChar() }
-            return if (variable.lowercase() in JPQL_KEYWORDS) "${variable}1" else variable
-        }
     }
 }

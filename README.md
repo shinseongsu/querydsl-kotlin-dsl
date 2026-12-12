@@ -1,5 +1,7 @@
 # querydsl-kotlin-dsl
 
+[![CI](https://github.com/shinseongsu/querydsl-kotlin-dsl/actions/workflows/ci.yml/badge.svg)](https://github.com/shinseongsu/querydsl-kotlin-dsl/actions/workflows/ci.yml)
+
 QueryDSL을 Kotlin DSL로 씁니다. **Q 클래스 없이**(kapt/KSP 설정 없이) 엔티티 프로퍼티 참조로 쿼리를 만들고, 결과는 그대로 QueryDSL `JPAQuery`라서 기존 QueryDSL 코드와 섞어 쓸 수 있습니다.
 
 ```kotlin
@@ -15,13 +17,25 @@ queryFactory.selectFrom<Book> {
 
 ## 모듈
 
-| 모듈 | 내용 |
-|---|---|
-| `core` | 저장소와 무관한 문법과 조건 트리 |
-| `querydsl` | **본체.** `JPAQueryFactory` DSL, 기존 QueryDSL 쿼리에 섞어 쓰기, `QuerydslPredicateExecutor` Repository 확장 |
-| `jpa` | 보조. QueryDSL 없이 Spring Data `Specification`으로 같은 조건 문법을 쓰는 Repository 확장 |
+Spring Boot 3 이상(jakarta)과 Spring Boot 2(javax) 중 쓰는 쪽 모듈 하나만 추가하면 됩니다.
 
-빌드·테스트 기준은 Spring Boot 3.5(Spring Data JPA 3.5, Hibernate 6.6), QueryDSL OpenFeign 7.8, Kotlin 2.2, Java 17입니다.
+| 모듈 | Spring Boot 3 이상 (jakarta) | Spring Boot 2 (javax) |
+|---|---|---|
+| QueryDSL DSL (**본체**) | `querydsl` | `querydsl-javax` |
+| Spring Data `Specification` (보조, QueryDSL 없이) | `jpa` | `jpa-javax` |
+
+- `core`: 저장소와 무관한 문법과 조건 트리. 위 모듈이 함께 가져옵니다.
+- `sample`: DDD 구조의 서점 예제 Spring Boot 앱. [sample/README.md](sample/README.md)
+
+| | jakarta 모듈 | javax 모듈 |
+|---|---|---|
+| 테스트 기준 | Spring Boot 3.5, Hibernate 6.6, QueryDSL OpenFeign 7.8 | Spring Boot 2.7, Hibernate 5.6, QueryDSL 5.1 |
+| QueryDSL 의존성 | `io.github.openfeign.querydsl:querydsl-jpa` | `com.querydsl:querydsl-jpa` |
+| 최소 Java | 17 | 8 |
+
+javax 모듈은 따로 짠 코드가 아니라, jakarta 모듈 소스를 `jakarta.persistence` → `javax.persistence`로 바꿔 Spring Boot 2 기준으로 다시 컴파일한 것입니다([gradle/javax-copy.gradle.kts](gradle/javax-copy.gradle.kts)). 테스트도 같은 테스트를 양쪽에서 모두 돌립니다.
+
+라이브러리는 Kotlin 2.2로 빌드합니다. Spring Boot 2 프로젝트라도 Kotlin 플러그인은 2.x를 쓰세요.
 
 ## 쿼리 (`JPAQueryFactory`)
 
@@ -48,7 +62,14 @@ queryFactory.select<Book, AuthorStat> {
     groupBy(Book::author / Author::name)
 }.fetch()
 
-// 페이지: 내용 쿼리 + count 쿼리(같은 join·조건, fetch join·정렬 제외)
+// ID join (애그리거트끼리 연관관계 없이 ID로 참조할 때)
+queryFactory.select<Book, BookRow> {
+    val author = join(Author::id, on = Book::authorId)
+    select(col(Book::title), author(Author::name))
+    author(Author::name) eq "Kim"
+}.fetch()
+
+// 페이지: 내용 쿼리 + count 쿼리(같은 join·조건, fetch join·정렬 제외). 프로젝션은 selectPage<Book, BookRow>
 val page: Page<Book> = queryFactory.selectPage<Book>(pageable) {
     leftJoin(Book::author, fetch = true)
     Book::status ne DELETED
@@ -56,7 +77,8 @@ val page: Page<Book> = queryFactory.selectPage<Book>(pageable) {
 }
 ```
 
-- join: `join` / `leftJoin(Book::author, fetch = true)`. join한 경로의 조건·정렬·select는 그 join alias를 씁니다.
+- 연관관계 join: `join` / `leftJoin(Book::author, fetch = true)`. join한 경로의 조건·정렬·select는 그 join alias를 씁니다.
+- ID join(연관관계 없음): `val author = join(Author::id, on = Book::authorId)` → `inner join Author author on author.id = book.authorId`. 이후 `author(Author::name)`으로 씁니다. 애그리거트끼리 ID로만 참조하는 DDD 구조용입니다. `leftJoin`도 있고, 같은 엔티티를 두 번 join하면 alias가 따로 붙습니다. 두 프로퍼티 타입이 다르거나 `author(...)`에 다른 엔티티의 프로퍼티를 넣으면 컴파일 에러입니다.
 - 집계: `count()`, `count(prop)`, `countDistinct`, `sum`, `avg`, `min`, `max`. 결과 타입은 JPQL을 따릅니다(count·정수 sum은 `Long`, avg는 `Double`).
 - `offset(n)`, `limit(n)`.
 - 반환값이 그냥 `JPAQuery`라 `.where(...)`, `.fetchOne()`, `.fetchFirst()` 등 QueryDSL 호출을 이어서 할 수 있습니다. 루트 alias가 Q 클래스 기본 변수명(`book`)과 같아서 Q 클래스가 있으면 섞어도 됩니다. JPQL 예약어와 겹치는 엔티티(`Order`)는 `order1`이 됩니다.
@@ -150,3 +172,5 @@ spec.toSort()
 ```
 ./gradlew build
 ```
+
+테스트는 [Kotest](https://kotest.io)로 작성했고, H2에서 jakarta·javax 모듈 양쪽을 모두 돌립니다.

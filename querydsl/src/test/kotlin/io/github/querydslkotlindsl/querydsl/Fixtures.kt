@@ -46,6 +46,15 @@ class Order(
     @Id @GeneratedValue val id: Long? = null,
 )
 
+/** References a book by id only (no association), like an aggregate in another bounded context. */
+@Entity
+class Review(
+    val bookId: Long,
+    val rating: Int,
+    @Id @GeneratedValue val id: Long? = null,
+)
+
 interface OrderRepository : JpaRepository<Order, Long>
+interface ReviewRepository : JpaRepository<Review, Long>
 interface AuthorRepository : JpaRepository<Author, Long>
 interface BookRepository : JpaRepository<Book, Long>, QuerydslPredicateExecutor<Book>

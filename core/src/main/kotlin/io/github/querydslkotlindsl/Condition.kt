@@ -1,17 +1,20 @@
 package io.github.querydslkotlindsl
 
 /**
- * A path of property names from the root entity, e.g. `author.name`.
- * [T] is the root entity type and [V] the type of the value the path points at.
+ * A path of property names, e.g. `author.name`.
+ * [T] is the root entity type of the query and [V] the type of the value the path points at.
+ *
+ * Without [alias] the path starts at the root entity. With [alias] it starts at another entity joined into the query
+ * under that alias (a join by id, not by association); a store module that does not support such joins rejects it.
  */
-class PropertyPath<T, out V>(val names: List<String>) : Selection {
+class PropertyPath<T, out V>(val names: List<String>, val alias: String? = null) : Selection {
     init {
         require(names.isNotEmpty()) { "empty property path" }
     }
 
-    override fun equals(other: Any?) = other is PropertyPath<*, *> && other.names == names
-    override fun hashCode() = names.hashCode()
-    override fun toString() = names.joinToString(".")
+    override fun equals(other: Any?) = other is PropertyPath<*, *> && other.names == names && other.alias == alias
+    override fun hashCode() = 31 * names.hashCode() + (alias?.hashCode() ?: 0)
+    override fun toString() = (listOfNotNull(alias) + names).joinToString(".")
 }
 
 /** Something that can appear in a select list: a [PropertyPath] or an aggregate defined by a store module. */

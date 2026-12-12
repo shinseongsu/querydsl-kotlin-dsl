@@ -78,6 +78,7 @@ internal class JpaPredicateBuilder<T>(private val root: Root<T>, private val cb:
      * Embedded values are navigated with `get`.
      */
     private fun resolve(path: PropertyPath<*, *>): Path<Any> {
+        require(path.alias == null) { "'$path': joins by id are only supported by the querydsl module" }
         var current: Path<*> = root
         path.names.dropLast(1).forEachIndexed { index, name ->
             val from = current as? From<*, *>

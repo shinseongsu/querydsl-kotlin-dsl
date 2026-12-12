@@ -42,7 +42,7 @@ open class WhereScope<T> {
         PropertyPath(listOf(name, next.name))
 
     operator fun <M : Any, V> PropertyPath<T, M?>.div(next: KProperty1<M, V>): PropertyPath<T, V> =
-        PropertyPath(names + next.name)
+        PropertyPath(names + next.name, alias)
 
     private fun KProperty1<T, *>.path(): PropertyPath<T, *> = PropertyPath<T, Any?>(listOf(name))
 

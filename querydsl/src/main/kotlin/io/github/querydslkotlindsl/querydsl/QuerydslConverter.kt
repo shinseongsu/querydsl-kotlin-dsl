@@ -47,23 +47,27 @@ internal fun QuerySpec<*>.toSort(): Sort = Sort.by(
 )
 
 /**
- * @param aliases join aliases by property path (`["author"]` -> `author`). A path that starts with a joined prefix
- * is resolved from that alias, so `Book::author / Author::name` after `leftJoin(Book::author)` uses the LEFT JOIN.
+ * @param associationAliases aliases of association joins by path (`author` -> its alias). A path that starts with a
+ * joined prefix is resolved from that alias, so `Book::author / Author::name` after `leftJoin(Book::author)` uses the
+ * LEFT JOIN.
+ * @param entityAliases entities joined by id, by alias. Paths with [PropertyPath.alias] start there.
  */
 internal class QuerydslPredicateBuilder(
     root: EntityPath<*>,
-    private val aliases: Map<List<String>, PathBuilder<*>> = emptyMap(),
+    private val associationAliases: Map<PropertyPath<*, *>, PathBuilder<*>> = emptyMap(),
+    private val entityAliases: Map<String, PathBuilder<*>> = emptyMap(),
 ) {
     // Same type and variable name as the Q class, so the predicate can be mixed with hand-written QueryDSL.
     private val rootPath: PathBuilder<*> = root as? PathBuilder<*> ?: PathBuilder(root.type, root.metadata)
 
     @Suppress("UNCHECKED_CAST")
     fun path(path: PropertyPath<*, *>): PathBuilder<Any> {
+        val start = path.alias?.let { entityAliases[it] ?: error("'$path' refers to an entity that is not joined") } ?: rootPath
         for (size in path.names.size downTo 1) {
-            val alias = aliases[path.names.take(size)] ?: continue
+            val alias = associationAliases[PropertyPath<Any, Any?>(path.names.take(size), path.alias)] ?: continue
             return path.names.drop(size).fold(alias) { acc, name -> acc.get(name) } as PathBuilder<Any>
         }
-        return path.names.fold(rootPath) { acc, name -> acc.get(name) } as PathBuilder<Any>
+        return path.names.fold(start) { acc, name -> acc.get(name) } as PathBuilder<Any>
     }
 
     fun build(condition: Condition): Predicate = when (condition) {

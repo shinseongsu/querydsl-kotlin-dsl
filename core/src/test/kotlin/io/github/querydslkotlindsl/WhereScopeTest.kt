@@ -5,30 +5,27 @@ import io.github.querydslkotlindsl.Condition.Compare
 import io.github.querydslkotlindsl.Condition.In
 import io.github.querydslkotlindsl.Condition.Like
 import io.github.querydslkotlindsl.Condition.Or
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
 
-class WhereScopeTest {
+class WhereScopeTest : FunSpec({
     class Author(val name: String)
     class Book(val title: String, val price: Int, val author: Author?)
 
-    private fun path(vararg names: String) = PropertyPath<Book, Any?>(names.toList())
+    fun path(vararg names: String) = PropertyPath<Book, Any?>(names.toList())
 
-    @Test
-    fun `lines are joined with AND`() {
+    test("lines are joined with AND") {
         val spec = where<Book> {
             Book::price gt 1000
             Book::title eq "kotlin"
         }
-        assertEquals(
-            And(listOf(Compare(path("price"), Operator.GT, 1000), Compare(path("title"), Operator.EQ, "kotlin"))),
-            spec.condition,
+        spec.condition shouldBe And(
+            listOf(Compare(path("price"), Operator.GT, 1000), Compare(path("title"), Operator.EQ, "kotlin")),
         )
     }
 
-    @Test
-    fun `null values skip the condition`() {
+    test("a null value skips the condition") {
         val keyword: String? = null
         val min: Int? = null
         val spec = where<Book> {
@@ -36,30 +33,25 @@ class WhereScopeTest {
             Book::price ge min
             Book::price.between(null, null)
         }
-        assertNull(spec.condition)
+        spec.condition.shouldBeNull()
     }
 
-    @Test
-    fun `between with one open bound`() {
-        val spec = where<Book> { Book::price.between(1000, null) }
-        assertEquals(Compare(path("price"), Operator.GE, 1000), spec.condition)
+    test("between with one open bound") {
+        where<Book> { Book::price.between(1000, null) }.condition shouldBe Compare(path("price"), Operator.GE, 1000)
     }
 
-    @Test
-    fun `contains escapes wildcards`() {
-        val spec = where<Book> { Book::title contains "50%_off\\" }
-        assertEquals(Like(path("title"), "%50\\%\\_off\\\\%", ignoreCase = false), spec.condition)
+    test("contains escapes LIKE wildcards in the input") {
+        where<Book> { Book::title contains "50%_off\\" }.condition shouldBe
+            Like(path("title"), "%50\\%\\_off\\\\%", ignoreCase = false)
     }
 
-    @Test
-    fun `isIn empty matches nothing, notIn empty is skipped`() {
-        assertEquals(Condition.AlwaysFalse, where<Book> { Book::price isIn emptyList() }.condition)
-        assertNull(where<Book> { Book::price notIn emptyList() }.condition)
-        assertEquals(In(path("price"), listOf(1, 2), negated = false), where<Book> { Book::price isIn listOf(1, 2) }.condition)
+    test("isIn with an empty list matches nothing, notIn with an empty list is skipped") {
+        where<Book> { Book::price isIn emptyList() }.condition shouldBe Condition.AlwaysFalse
+        where<Book> { Book::price notIn emptyList() }.condition.shouldBeNull()
+        where<Book> { Book::price isIn listOf(1, 2) }.condition shouldBe In(path("price"), listOf(1, 2), negated = false)
     }
 
-    @Test
-    fun `or group, empty group skipped, nested path, sort`() {
+    test("or group, empty group skipped, nested path, sort") {
         val spec = where<Book> {
             or {
                 Book::title eq "a"
@@ -68,13 +60,12 @@ class WhereScopeTest {
             or { Book::title eq null }
             orderBy(Book::price.desc(), (Book::author / Author::name).asc())
         }
-        assertEquals(
-            Or(listOf(Compare(path("title"), Operator.EQ, "a"), Compare(path("author", "name"), Operator.EQ, "kim"))),
-            spec.condition,
+        spec.condition shouldBe Or(
+            listOf(Compare(path("title"), Operator.EQ, "a"), Compare(path("author", "name"), Operator.EQ, "kim")),
         )
-        assertEquals(
-            listOf(SortOrder(path("price"), Direction.DESC), SortOrder(path("author", "name"), Direction.ASC)),
-            spec.orders,
+        spec.orders shouldBe listOf(
+            SortOrder(path("price"), Direction.DESC),
+            SortOrder(path("author", "name"), Direction.ASC),
         )
     }
-}
+})

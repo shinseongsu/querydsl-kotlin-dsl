@@ -6,6 +6,7 @@ import com.querydsl.jpa.JPQLQuery
 import io.github.querydslkotlindsl.WhereScope
 import io.github.querydslkotlindsl.where
 import org.springframework.data.domain.Page
+import org.springframework.data.domain.PageImpl
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Pageable
 import org.springframework.data.querydsl.QuerydslPredicateExecutor
@@ -71,8 +72,10 @@ inline fun <reified T : Any> QuerydslPredicateExecutor<T>.findAll(
 ): Page<T> {
     val spec = where(block)
     val sort = if (pageable.sort.isSorted) pageable.sort else spec.toSort()
-    val paging = if (pageable.isPaged) PageRequest.of(pageable.pageNumber, pageable.pageSize, sort) else Pageable.unpaged(sort)
-    return findAll(spec.toPredicate(rootPathOf(T::class.java)), paging)
+    val predicate = spec.toPredicate(rootPathOf(T::class.java))
+    // Not Pageable.unpaged(sort): that only exists from Spring Data 3.2, and this code also builds for Spring Boot 2.
+    if (pageable.isUnpaged) return PageImpl(findAll(predicate, sort).toList())
+    return findAll(predicate, PageRequest.of(pageable.pageNumber, pageable.pageSize, sort))
 }
 
 inline fun <reified T : Any> QuerydslPredicateExecutor<T>.findOne(block: WhereScope<T>.() -> Unit): T? =

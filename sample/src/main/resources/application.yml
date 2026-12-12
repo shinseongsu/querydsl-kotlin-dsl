@@ -1,0 +1,13 @@
+spring:
+  jpa:
+    open-in-view: false
+    show-sql: true
+    defer-datasource-initialization: true
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+        serialization-mode: via-dto
+  sql:
+    init:
+      mode: always

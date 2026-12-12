@@ -13,7 +13,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor
 import java.time.LocalDate
 
 @SpringBootApplication
-class TestApplication
+open class TestApplication
 
 enum class Status { ACTIVE, PENDING, DELETED }
 

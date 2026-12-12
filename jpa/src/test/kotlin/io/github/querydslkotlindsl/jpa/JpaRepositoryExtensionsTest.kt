@@ -3,25 +3,26 @@ package io.github.querydslkotlindsl.jpa
 import io.github.querydslkotlindsl.jpa.Status.ACTIVE
 import io.github.querydslkotlindsl.jpa.Status.DELETED
 import io.github.querydslkotlindsl.jpa.Status.PENDING
-import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Test
-import org.springframework.beans.factory.annotation.Autowired
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import java.time.LocalDate
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @DataJpaTest
-class JpaRepositoryExtensionsTest @Autowired constructor(
-    private val bookRepository: BookRepository,
-    private val authorRepository: AuthorRepository,
-) {
-    @BeforeEach
-    fun setUp() {
+class JpaRepositoryExtensionsTest(
+    bookRepository: BookRepository,
+    authorRepository: AuthorRepository,
+) : FunSpec({
+
+    fun List<Book>.titles() = map { it.title }
+
+    beforeEach {
         val kim = authorRepository.save(Author("kim"))
         val lee = authorRepository.save(Author("lee"))
         bookRepository.saveAll(
@@ -34,20 +35,21 @@ class JpaRepositoryExtensionsTest @Autowired constructor(
         )
     }
 
-    private fun List<Book>.titles() = map { it.title }
+    afterEach {
+        bookRepository.deleteAll()
+        authorRepository.deleteAll()
+    }
 
-    @Test
-    fun `the example from the design`() {
+    test("findAll with conditions and sort") {
         val books = bookRepository.findAll {
             Book::price gt 10000
             Book::status eq ACTIVE
             orderBy(Book::createdAt.desc())
         }
-        assertEquals(listOf("Kotlin in Action"), books.titles())
+        books.titles() shouldContainExactly listOf("Kotlin in Action")
     }
 
-    @Test
-    fun `optional search filters - null skips`() {
+    context("optional search filters") {
         fun search(keyword: String?, status: Status?, minPrice: Int?) = bookRepository.findAll {
             Book::title containsIgnoreCase keyword
             Book::status eq status
@@ -55,20 +57,23 @@ class JpaRepositoryExtensionsTest @Autowired constructor(
             orderBy(Book::price.asc())
         }.titles()
 
-        assertEquals(listOf("Spring 50% off", "JPA Basics", "Old Book", "Kotlin in Action"), search(null, null, null))
-        assertEquals(listOf("Kotlin in Action"), search("KOTLIN", null, null))
-        assertEquals(listOf("JPA Basics", "Kotlin in Action"), search(null, null, 15000).filter { it != "Old Book" })
-        assertEquals(listOf("JPA Basics"), search(null, PENDING, null))
+        test("no filter returns everything") {
+            search(null, null, null) shouldContainExactly
+                listOf("Spring 50% off", "JPA Basics", "Old Book", "Kotlin in Action")
+        }
+        test("only the given filters are applied") {
+            search("KOTLIN", null, null) shouldContainExactly listOf("Kotlin in Action")
+            search(null, PENDING, null) shouldContainExactly listOf("JPA Basics")
+            search(null, ACTIVE, 10000) shouldContainExactly listOf("Kotlin in Action")
+        }
     }
 
-    @Test
-    fun `contains treats percent as a literal`() {
-        assertEquals(listOf("Spring 50% off"), bookRepository.findAll { Book::title contains "50%" }.titles())
-        assertEquals(emptyList(), bookRepository.findAll { Book::title contains "%%" }.titles())
+    test("contains treats % as a literal") {
+        bookRepository.findAll { Book::title contains "50%" }.titles() shouldContainExactly listOf("Spring 50% off")
+        bookRepository.findAll { Book::title contains "%%" }.shouldBeEmpty()
     }
 
-    @Test
-    fun `or with nested path keeps rows without author (LEFT JOIN)`() {
+    test("a nested path inside or keeps books without an author (LEFT JOIN)") {
         val books = bookRepository.findAll {
             or {
                 Book::author / Author::name eq "lee"
@@ -76,53 +81,46 @@ class JpaRepositoryExtensionsTest @Autowired constructor(
             }
             orderBy(Book::createdAt.asc())
         }
-        assertEquals(listOf("Old Book", "Spring 50% off"), books.titles())
+        books.titles() shouldContainExactly listOf("Old Book", "Spring 50% off")
     }
 
-    @Test
-    fun `isIn, empty isIn, isNull, not, between`() {
-        assertEquals(3, bookRepository.findAll { Book::status isIn listOf(ACTIVE, PENDING) }.size)
-        assertEquals(0, bookRepository.findAll { Book::status isIn emptyList() }.size)
-        assertEquals(listOf("Old Book"), bookRepository.findAll { Book::author.isNull() }.titles())
-        assertEquals(3, bookRepository.findAll { not { Book::status eq DELETED } }.size)
-        assertEquals(
-            listOf("JPA Basics", "Old Book"),
-            bookRepository.findAll {
-                Book::price.between(10000, 20000)
-                orderBy(Book::price.asc())
-            }.titles(),
-        )
+    test("isIn, empty isIn, isNull, not, between") {
+        bookRepository.findAll { Book::status isIn listOf(ACTIVE, PENDING) } shouldHaveSize 3
+        bookRepository.findAll { Book::status isIn emptyList() }.shouldBeEmpty()
+        bookRepository.findAll { Book::author.isNull() }.titles() shouldContainExactly listOf("Old Book")
+        bookRepository.findAll { not { Book::status eq DELETED } } shouldHaveSize 3
+        bookRepository.findAll {
+            Book::price.between(10000, 20000)
+            orderBy(Book::price.asc())
+        }.titles() shouldContainExactly listOf("JPA Basics", "Old Book")
     }
 
-    @Test
-    fun `paging uses block sort unless pageable has one`() {
+    test("paging uses the block's sort unless the Pageable has one") {
         val page = bookRepository.findAll(PageRequest.of(0, 2)) {
             Book::status ne DELETED
             orderBy(Book::price.desc())
         }
-        assertEquals(3, page.totalElements)
-        assertEquals(listOf("Kotlin in Action", "JPA Basics"), page.content.titles())
+        page.totalElements shouldBe 3
+        page.content.titles() shouldContainExactly listOf("Kotlin in Action", "JPA Basics")
 
         val byTitle = bookRepository.findAll(PageRequest.of(0, 2, Sort.by("title"))) { Book::status ne DELETED }
-        assertEquals(listOf("JPA Basics", "Kotlin in Action"), byTitle.content.titles())
+        byTitle.content.titles() shouldContainExactly listOf("JPA Basics", "Kotlin in Action")
     }
 
-    @Test
-    fun `sort by nested path`() {
+    test("sort by a nested path") {
         val books = bookRepository.findAll {
             Book::author.isNotNull()
             orderBy((Book::author / Author::name).desc(), Book::price.asc())
         }
-        assertEquals(listOf("Spring 50% off", "JPA Basics", "Kotlin in Action"), books.titles())
+        books.titles() shouldContainExactly listOf("Spring 50% off", "JPA Basics", "Kotlin in Action")
     }
 
-    @Test
-    fun `findOne, findFirst, count, exists`() {
-        assertEquals("JPA Basics", bookRepository.findOne { Book::status eq PENDING }?.title)
-        assertNull(bookRepository.findOne { Book::title eq "nothing" })
-        assertEquals("Kotlin in Action", bookRepository.findFirst { orderBy(Book::price.desc()) }?.title)
-        assertEquals(2, bookRepository.count { Book::author / Author::name eq "kim" })
-        assertTrue(bookRepository.exists { Book::price lt 10000 })
-        assertFalse(bookRepository.exists { Book::price gt 100000 })
+    test("findOne, findFirst, count, exists") {
+        bookRepository.findOne { Book::status eq PENDING }?.title shouldBe "JPA Basics"
+        bookRepository.findOne { Book::title eq "nothing" }.shouldBeNull()
+        bookRepository.findFirst { orderBy(Book::price.desc()) }?.title shouldBe "Kotlin in Action"
+        bookRepository.count { Book::author / Author::name eq "kim" } shouldBe 2
+        bookRepository.exists { Book::price lt 10000 } shouldBe true
+        bookRepository.exists { Book::price gt 100000 } shouldBe false
     }
-}
+})
