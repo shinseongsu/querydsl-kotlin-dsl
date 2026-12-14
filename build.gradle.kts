@@ -8,6 +8,7 @@ plugins {
     kotlin("plugin.spring") version "2.2.21" apply false
     id("com.google.devtools.ksp") version "2.3.15" apply false
     id("org.springframework.boot") version "3.5.16" apply false
+    id("com.vanniktech.maven.publish") version "0.37.0" apply false
 }
 
 // Versions the library is built and tested against.
@@ -23,10 +24,17 @@ val kotestVersion = "6.2.7"
 // Modules that must run on Spring Boot 2 (Java 8) as well. Everything else targets Java 17.
 val java8Modules = setOf("core", "jpa-javax", "querydsl-javax")
 
-subprojects {
-    group = "io.github.querydslkotlindsl"
-    version = "0.1.0-SNAPSHOT"
+// Published modules and their artifactIds. group and version come from gradle.properties
+// (a release passes -Pversion=x.y.z).
+val publishedArtifacts = mapOf(
+    "core" to "querydsl-kotlin-dsl-core",
+    "querydsl" to "querydsl-kotlin-dsl",
+    "querydsl-javax" to "querydsl-kotlin-dsl-javax",
+    "jpa" to "querydsl-kotlin-dsl-jpa",
+    "jpa-javax" to "querydsl-kotlin-dsl-jpa-javax",
+)
 
+subprojects {
     apply(plugin = "org.jetbrains.kotlin.jvm")
 
     extensions.configure<KotlinJvmProjectExtension> {
@@ -55,6 +63,42 @@ subprojects {
         testLogging {
             events("passed", "failed", "skipped")
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+}
+
+configure(subprojects.filter { it.name in publishedArtifacts }) {
+    apply(plugin = "com.vanniktech.maven.publish")
+
+    extensions.configure<com.vanniktech.maven.publish.MavenPublishBaseExtension> {
+        coordinates(group.toString(), publishedArtifacts.getValue(name), version.toString())
+        publishToMavenCentral(automaticRelease = true)
+        if (providers.gradleProperty("signingInMemoryKey").isPresent) signAllPublications()
+
+        pom {
+            name.set(publishedArtifacts.getValue(project.name))
+            description.set("Write QueryDSL queries with a Kotlin DSL, without Q-classes.")
+            url.set("https://github.com/shinseongsu/querydsl-kotlin-dsl")
+            inceptionYear.set("2026")
+            licenses {
+                license {
+                    name.set("The Apache License, Version 2.0")
+                    url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                    distribution.set("repo")
+                }
+            }
+            developers {
+                developer {
+                    id.set("shinseongsu")
+                    name.set("shinseongsu")
+                    url.set("https://github.com/shinseongsu")
+                }
+            }
+            scm {
+                url.set("https://github.com/shinseongsu/querydsl-kotlin-dsl")
+                connection.set("scm:git:git://github.com/shinseongsu/querydsl-kotlin-dsl.git")
+                developerConnection.set("scm:git:ssh://git@github.com/shinseongsu/querydsl-kotlin-dsl.git")
+            }
         }
     }
 }
